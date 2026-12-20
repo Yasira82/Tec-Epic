@@ -47,7 +47,7 @@ describe('GET /api/bff/epic/insights (Pro Portfolio Insights, gated)', () => {
 
   it('Pro → returns the owner’s portfolio insights', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
-      .mockResolvedValueOnce(ok({ data: { subscription: { plan: 'PRO', isActive: true, isExpired: false } } }))                 // sub = Pro
+      .mockResolvedValueOnce(ok({ data: { subscription: { plan: 'PRO', isActive: true, isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' } } }))                 // sub = Pro
       .mockResolvedValueOnce(ok({ data: { insights: { total: 3, completionRate: 67, legendOutcomes: 1 } } })); // insights
     const { GET } = await import('@/app/api/bff/epic/insights/route');
     const res  = await GET(makeReq({ tec_user: JSON.stringify({ piUsername: 'maya' }), tec_access_token: 'tok' }));
