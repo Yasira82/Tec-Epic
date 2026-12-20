@@ -53,6 +53,10 @@ describe('Node.js version contract', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('at least one workflow sets node-version (else the check below passes on nothing)', () => {
+    expect(workflowNodeVersions().length).toBeGreaterThan(0);
+  });
+
   it('every workflow sets up the same major as engines.node', () => {
     const major = engineMajor();
     const mismatched = workflowNodeVersions()
