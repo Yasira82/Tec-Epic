@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
+import { ACCESS_COOKIE } from '@/lib/session-refresh';
+import { SECRET, tokenFor } from './helpers/signed-in';
 
 // TEC Epic — Portfolio Insights BFF (C-125). Epic Pro's standalone service: an aggregate
-// of the caller's OWN projects. Identity is the `tec_user` session (P6 — never a param);
+// of the caller's OWN projects. Identity is the verified session (P6 — never a param);
 // the aggregate is gated behind the caller's LIVE subscription (P5). A non-Pro sees
 // `{ pro: false }` (teaser), a Pro sees the insights.
 const GW = 'https://api.example.com';
@@ -23,6 +25,7 @@ beforeEach(() => {
   vi.resetModules();
   process.env.API_GATEWAY_URL = GW;
   process.env.INTERNAL_SECRET = 'secret';
+  process.env.JWT_SECRET = SECRET;
 });
 
 describe('GET /api/bff/epic/insights (Pro Portfolio Insights, gated)', () => {
@@ -36,7 +39,7 @@ describe('GET /api/bff/epic/insights (Pro Portfolio Insights, gated)', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(ok({ data: { subscription: { plan: 'FREE', isActive: true } } })); // sub = not Pro
     const { GET } = await import('@/app/api/bff/epic/insights/route');
-    const res  = await GET(makeReq({ tec_user: JSON.stringify({ piUsername: 'maya' }), tec_access_token: 'tok' }));
+    const res  = await GET(makeReq({ [ACCESS_COOKIE]: await tokenFor('maya') }));
     const json = await res.json();
     expect(json.pro).toBe(false);
     expect(json.insights).toBeNull();
@@ -50,7 +53,7 @@ describe('GET /api/bff/epic/insights (Pro Portfolio Insights, gated)', () => {
       .mockResolvedValueOnce(ok({ data: { subscription: { plan: 'PRO', isActive: true, isExpired: false, current_period_end: '2099-01-01T00:00:00.000Z' } } }))                 // sub = Pro
       .mockResolvedValueOnce(ok({ data: { insights: { total: 3, completionRate: 67, legendOutcomes: 1 } } })); // insights
     const { GET } = await import('@/app/api/bff/epic/insights/route');
-    const res  = await GET(makeReq({ tec_user: JSON.stringify({ piUsername: 'maya' }), tec_access_token: 'tok' }));
+    const res  = await GET(makeReq({ [ACCESS_COOKIE]: await tokenFor('maya') }));
     const json = await res.json();
     expect(json.pro).toBe(true);
     expect(json.insights.total).toBe(3);

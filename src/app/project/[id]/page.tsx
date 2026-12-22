@@ -10,24 +10,12 @@ import { resolveProject, zoneStatusForName } from '@/lib/epic/server';
 import CompleteProjectButton from '@/components/epic/CompleteProjectButton';
 import MilestonesEditor from '@/components/epic/MilestonesEditor';
 import RequestZoneVerification from '@/components/epic/RequestZoneVerification';
+import { verifiedSession } from '@/lib/auth/verified-session';
 
-// Reliable owner check: the session cookies are read SERVER-SIDE (unlike the client-side
+// Reliable owner check: the signed session is read SERVER-SIDE (unlike the client-side
 // auth flag, which is unreliable in Pi Browser — the C-123 saga). Only the owner of a
 // non-terminal project gets the interactive milestone editor; everyone else (public
 // viewers) sees the read-only list. The JWT is forwarded to Zone for verification.
-async function session(): Promise<{ username: string | null; token: string | null }> {
-  try {
-    const jar = await cookies();
-    const token = jar.get('tec_access_token')?.value ?? null;
-    const raw = jar.get('tec_user')?.value ?? '';
-    if (!raw) return { username: null, token };
-    let u: Record<string, unknown>;
-    try { u = JSON.parse(raw); } catch { u = JSON.parse(decodeURIComponent(raw)); }
-    const name = (u.piUsername ?? u.username) as string | undefined;
-    return { username: name && name.trim() ? name : null, token };
-  } catch { return { username: null, token: null }; }
-}
-
 export const dynamic = 'force-dynamic';
 
 export default async function ProjectDetail({ params }: { params: Promise<{ id: string }> }) {
@@ -53,12 +41,13 @@ export default async function ProjectDetail({ params }: { params: Promise<{ id: 
   const t = TYPE_META[p.type];
   const s = STATUS_META[p.status];
   const stageIdx = STATUS_ORDER.indexOf(p.status);
-  const { username: viewer, token } = await session();
+  const who = await verifiedSession(await cookies());
+  const viewer = who?.username ?? null;
   const isOwner = !!viewer && !!p.owner && viewer === p.owner;
   const canEditMilestones = isOwner && p.status !== 'LEGEND';
   // Live Zone status for the owner (C-121 create → verify). Epic presents Zone's
   // verdict; it never mints it (C-125). null = not submitted yet.
-  const zone = isOwner ? await zoneStatusForName(token, p.name) : null;
+  const zone = isOwner ? await zoneStatusForName(who?.token ?? null, p.name) : null;
 
   return (
     <main style={{ minHeight: '100vh', background: TEC_COLORS.bg, color: '#e7e7ea', padding: '32px 22px', fontFamily: 'system-ui, sans-serif' }}>

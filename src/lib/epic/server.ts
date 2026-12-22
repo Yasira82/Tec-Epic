@@ -4,6 +4,7 @@ import {
 import { APP_SOURCE } from '@/lib/app-source';
 import { gatewayFetch } from '@/lib/gateway-fetch';
 import { readProState } from '@/lib/subscription/read-pro-state';
+import { gatewayCredentials, type VerifiedSession } from '@/lib/auth/verified-session';
 
 // Server-only Epic backend access (C-125). Calls the real Epic read-layer
 // (identity-service) via the gateway with the inter-service key, and maps the
@@ -13,10 +14,11 @@ import { readProState } from '@/lib/subscription/read-pro-state';
 // (API_GATEWAY_URL) — never shipped to the client.
 const GW = process.env.API_GATEWAY_URL ?? '';
 
-const gwHeaders = () => ({
+// About the person's own data: their token, so the service checks the owner itself. Public: the internal key.
+const gwHeaders = (who: VerifiedSession | null = null) => ({
   'Content-Type': 'application/json',
   'x-request-id': crypto.randomUUID(),
-  ...(process.env.INTERNAL_SECRET && { 'x-internal-key': process.env.INTERNAL_SECRET }),
+  ...gatewayCredentials(who),
 });
 
 // backend (epic_projects) → frontend Project. zone_verified + funding are PRESENTED,
@@ -46,11 +48,12 @@ export interface ResolvedProjects { projects: Project[]; source: 'live' | 'unava
 // by the BFF (never a client param, P6). No session or an unreachable backend
 // resolves to (projects: [], source: 'unavailable') so the page shows an honest
 // empty state — never a fabricated sample (C-135 §4).
-export async function resolveOwnProjects(owner: string | null): Promise<ResolvedProjects> {
+export async function resolveOwnProjects(who: VerifiedSession | null): Promise<ResolvedProjects> {
+  const owner = who?.username ?? null;
   if (GW && owner) {
     try {
       const res = await gatewayFetch(`${GW}/api/identity/epic/projects/${encodeURIComponent(owner)}`, {
-        headers: gwHeaders(), cache: 'no-store',
+        headers: gwHeaders(who), cache: 'no-store',
       });
       if (res.ok) {
         const rows = (await res.json().catch(() => ({})))?.data?.projects;
@@ -91,10 +94,11 @@ export interface PortfolioInsights {
   milestones: { total: number; done: number; pct: number };
   funding: { goalSum: number; avgFundedPct: number };
 }
-export async function resolveInsights(owner: string | null): Promise<PortfolioInsights | null> {
+export async function resolveInsights(who: VerifiedSession | null): Promise<PortfolioInsights | null> {
+  const owner = who?.username ?? null;
   if (!GW || !owner) return null;
   try {
-    const res = await gatewayFetch(`${GW}/api/identity/epic/insights/${encodeURIComponent(owner)}`, { headers: gwHeaders(), cache: 'no-store' });
+    const res = await gatewayFetch(`${GW}/api/identity/epic/insights/${encodeURIComponent(owner)}`, { headers: gwHeaders(who), cache: 'no-store' });
     if (!res.ok) return null;
     const insights = (await res.json().catch(() => ({})))?.data?.insights;
     return insights ?? null;
@@ -104,11 +108,12 @@ export async function resolveInsights(owner: string | null): Promise<PortfolioIn
 // Epic Pro — sync the FEATURED flag on all the owner's projects to match their live Pro
 // (visibility only, never verification). `owner` is derived from the session by the BFF
 // (P6). Best-effort: a failure never blocks the board read.
-export async function setFeaturedForOwner(owner: string | null, on: boolean): Promise<boolean> {
+export async function setFeaturedForOwner(who: VerifiedSession | null, on: boolean): Promise<boolean> {
+  const owner = who?.username ?? null;
   if (!GW || !owner) return false;
   try {
     const res = await gatewayFetch(`${GW}/api/identity/epic/featured`, {
-      method: 'PATCH', headers: gwHeaders(), body: JSON.stringify({ owner, featured: on }), cache: 'no-store',
+      method: 'PATCH', headers: { ...gwHeaders(), Authorization: `Bearer ${who?.token}` }, body: JSON.stringify({ owner, featured: on }), cache: 'no-store',
     });
     return res.ok;
   } catch { return false; }
@@ -141,15 +146,16 @@ export interface CreateResult {
 // status so the UI can show an honest message (401 no session · 400 bad input · 503
 // unreachable). Zone still verifies and FundX still funds — Epic only owns creation.
 export async function createProject(
-  owner: string | null,
+  who: VerifiedSession | null,
   input: { type: string; name: string; tagline?: string; category?: string },
 ): Promise<CreateResult> {
+  const owner = who?.username ?? null;
   if (!owner) return { ok: false, status: 401, error: 'Sign in to create a project.' };
   if (!GW)    return { ok: false, status: 503, error: 'The Epic backend is unavailable right now.' };
   try {
     const res = await gatewayFetch(`${GW}/api/identity/epic/project`, {
       method:  'POST',
-      headers: gwHeaders(),
+      headers: gwHeaders(who),
       body:    JSON.stringify({ owner, ...input }),
       cache:   'no-store',
     });
@@ -176,14 +182,15 @@ export interface MilestoneResult {
 }
 
 async function milestoneCall(
-  owner: string | null, slug: string, method: 'POST' | 'PATCH', body: Record<string, unknown>,
+  who: VerifiedSession | null, slug: string, method: 'POST' | 'PATCH', body: Record<string, unknown>,
 ): Promise<MilestoneResult> {
+  const owner = who?.username ?? null;
   if (!owner) return { ok: false, status: 401, error: 'Sign in to edit your project.' };
   if (!GW)    return { ok: false, status: 503, error: 'The Epic backend is unavailable right now.' };
   try {
     const res = await gatewayFetch(`${GW}/api/identity/epic/project/${encodeURIComponent(slug)}/milestone`, {
       method,
-      headers: gwHeaders(),
+      headers: gwHeaders(who),
       body:    JSON.stringify({ owner, ...body }),
       cache:   'no-store',
     });
@@ -203,12 +210,12 @@ async function milestoneCall(
 }
 
 /** Add a milestone to the caller's OWN project (owner resolved by the BFF — P6). */
-export const addMilestone = (owner: string | null, slug: string, title: string) =>
-  milestoneCall(owner, slug, 'POST', { title });
+export const addMilestone = (who: VerifiedSession | null, slug: string, title: string) =>
+  milestoneCall(who, slug, 'POST', { title });
 
 /** Toggle a milestone's done state on the caller's OWN project (P6). */
-export const setMilestoneDone = (owner: string | null, slug: string, index: number, done: boolean) =>
-  milestoneCall(owner, slug, 'PATCH', { index, done });
+export const setMilestoneDone = (who: VerifiedSession | null, slug: string, index: number, done: boolean) =>
+  milestoneCall(who, slug, 'PATCH', { index, done });
 
 export interface CompleteResult {
   ok: boolean;
@@ -243,13 +250,14 @@ export function completeErrorMessage(status: number, backendMessage?: unknown): 
   return 'Could not complete the project. Please try again.';
 }
 
-export async function completeProject(owner: string | null, slug: string): Promise<CompleteResult> {
+export async function completeProject(who: VerifiedSession | null, slug: string): Promise<CompleteResult> {
+  const owner = who?.username ?? null;
   if (!owner) return { ok: false, status: 401, error: 'Sign in to complete your project.' };
   if (!GW)    return { ok: false, status: 503, error: 'The Epic backend is unavailable right now.' };
   try {
     const res = await gatewayFetch(`${GW}/api/identity/epic/project/${encodeURIComponent(slug)}/complete`, {
       method:  'POST',
-      headers: gwHeaders(),
+      headers: gwHeaders(who),
       body:    JSON.stringify({ owner }),
       cache:   'no-store',
     });
