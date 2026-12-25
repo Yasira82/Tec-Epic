@@ -67,8 +67,6 @@ export async function POST(req: NextRequest) {
     accessToken:  data.tokens.accessToken,
     refreshToken: data.tokens.refreshToken,
     user:         data.user,
-    // This app's own sign-in, not a Hub link: the callback must set the cookies (lib/sso-landing.ts).
-    own:          true,
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(String(data.user.id ?? ''))
