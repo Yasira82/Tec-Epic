@@ -64,6 +64,18 @@ describe('the 90 second wait', () => {
     await cb.onReadyForServerApproval('pi-1');
     expect(asked('approve')).toBe(0);
   });
+  it('Pi answering the sign-in after that message does not open the wallet behind it', async () => {
+    piSession.reset();
+    let signIn: (r: unknown) => void = () => undefined;
+    const createPayment = vi.fn();
+    w.Pi = { init: vi.fn(), authenticate: () => new Promise((resolve) => { signIn = resolve; }), createPayment };
+    const done = await start();
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(done).toHaveBeenCalledTimes(1);
+    signIn({ accessToken: 'pi-token', user: { username: 'alice' } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(createPayment).not.toHaveBeenCalled();
+  });
   it('Pi asking twice for the same approval still reaches the server while the payment runs', async () => {
     await start();
     await cb.onReadyForServerApproval('pi-1');
