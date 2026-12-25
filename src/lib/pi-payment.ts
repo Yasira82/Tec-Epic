@@ -168,6 +168,10 @@ export const createU2APayment = async (
         { amount, memo, metadata: { ...metadata, internalId } },
         {
           onReadyForServerApproval: async (piPaymentId: string) => {
+            // The visitor was already told this payment ended: without an approval it cannot go through.
+            if (settled) return;
+            // The wallet is open, so «it did not open» is over. How long the visitor takes in it is theirs.
+            clearTimeout(timer);
             try {
               const res = await fetch('/api/bff/payment/approve', {
                 method: 'POST', credentials: 'include', headers,
