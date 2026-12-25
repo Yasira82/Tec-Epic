@@ -5,7 +5,7 @@
  * to try again, while the payment on their screen could still go through.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createU2APayment, PI_WALLET_DID_NOT_OPEN } from '../lib/pi-payment';
+import { createU2APayment, PI_WALLET_DID_NOT_OPEN, APPROVAL_TOO_SLOW, APPROVAL_WAIT_MS } from '../lib/pi-payment';
 import { piSession } from '../lib/pi/pi-session';
 
 type Callbacks = {
@@ -69,5 +69,63 @@ describe('the 90 second wait', () => {
     await cb.onReadyForServerApproval('pi-1');
     await cb.onReadyForServerApproval('pi-1');
     expect(asked('approve')).toBe(2);
+  });
+});
+
+describe('the wait for our own approval', () => {
+  const never = () => new Promise<Response>(() => undefined);
+  const refused = async () => Response.json({ error: 'conflict' }, { status: 409 });
+
+  it('ends when the approval request never comes back, and does not blame the wallet', async () => {
+    server.mockImplementation(never);
+    const done = await start();
+    void cb.onReadyForServerApproval('pi-1');
+    await vi.advanceTimersByTimeAsync(APPROVAL_WAIT_MS - 1);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toHaveBeenCalledExactlyOnceWith({ status: 'error', success: false, message: APPROVAL_TOO_SLOW });
+    expect(APPROVAL_TOO_SLOW).not.toBe(PI_WALLET_DID_NOT_OPEN);
+  });
+  it('is one wait: Pi asking again does not start it over', async () => {
+    server.mockImplementation(never);
+    const done = await start();
+    void cb.onReadyForServerApproval('pi-1');
+    await vi.advanceTimersByTimeAsync(APPROVAL_WAIT_MS - 1);
+    void cb.onReadyForServerApproval('pi-1');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+  it('is over when the second request gets through, even if the first never does', async () => {
+    server.mockImplementationOnce(never);
+    const done = await start();
+    void cb.onReadyForServerApproval('pi-1');
+    await cb.onReadyForServerApproval('pi-1');
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(done).not.toHaveBeenCalled();
+  });
+  it('a refused repeat never ends a payment that is already approved', async () => {
+    const done = await start();
+    await cb.onReadyForServerApproval('pi-1');
+    server.mockImplementationOnce(refused);
+    await cb.onReadyForServerApproval('pi-1');
+    server.mockImplementationOnce(async () => { throw new Error('offline'); });
+    await cb.onReadyForServerApproval('pi-1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).not.toHaveBeenCalled();
+  });
+  it('a refused first approval still ends it', async () => {
+    server.mockImplementation(refused);
+    const done = await start();
+    await cb.onReadyForServerApproval('pi-1');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toHaveBeenCalledWith({ status: 'error', success: false, message: 'conflict' });
+  });
+  it('a payment that went through after all is still reported to the server', async () => {
+    server.mockImplementationOnce(never);
+    await start();
+    void cb.onReadyForServerApproval('pi-1');
+    await vi.advanceTimersByTimeAsync(APPROVAL_WAIT_MS);
+    await cb.onReadyForServerCompletion('pi-1', 'tx-1');
+    expect(asked('complete')).toBe(1);
   });
 });
