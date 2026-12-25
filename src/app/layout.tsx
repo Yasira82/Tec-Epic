@@ -1,4 +1,5 @@
 import { PiWarmup } from '@/components/pi/PiWarmup';
+import { PiFrameGuard } from '@/components/pi/PiFrameGuard';
 import { RefCapture } from '@/components/referral/RefCapture';
 import { RefApply } from '@/components/referral/RefApply';
 import { LocaleProvider } from '@/lib/i18n';
@@ -124,6 +125,7 @@ export default function RootLayout({
       </head>
       <body>
         <PiWarmup />
+        <PiFrameGuard />
         <ArrivalReport />
         <QuestReturn />
         <LocaleProvider>

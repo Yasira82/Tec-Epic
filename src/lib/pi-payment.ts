@@ -35,6 +35,7 @@ const APP_SOURCE = 'epic';
 import { hubPaymentOrigin, isHubReferrer } from '@/lib/pi-network';
 import { piSession } from '@/lib/pi/pi-session';
 import { PiRuntime } from '@/lib/pi/PiRuntime';
+import { holdPage, openAgainMessage, outsidePiFrame, SILENT_AFTER_MS } from '@/lib/pi/pi-frame';
 
 // Resolve the Hub URL defensively (template fix, propagated 2026-11-11): a misconfigured
 // env — the literal placeholder `C_HUB_URL`, or an empty string — must NEVER become the
@@ -132,7 +133,15 @@ export const createU2APayment = async (
     if ((window as any).__TEC_PI_FOREIGN_SESSION) { resolve({ status: 'error', success: false, message: 'foreign_session' }); return; }
 
     let settled = false;
-    const done = (result: PaymentResult) => { if (settled) return; settled = true; clearTimeout(timer); resolve(result); };
+    const release = holdPage();
+    const done = (result: PaymentResult) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer); clearTimeout(silent); release(); resolve(result);
+    };
+    // Only while Pi's answer is awaited, and only in a tab Pi Browser left outside its frame (lib/pi/pi-frame.ts).
+    const silent = outsidePiFrame()
+      ? setTimeout(() => done({ status: 'error', success: false, message: openAgainMessage() }), SILENT_AFTER_MS)
+      : undefined;
     const timer = setTimeout(() => done({ status: 'error', success: false, message: PI_WALLET_DID_NOT_OPEN }), 90_000);
 
     const token = getToken();
@@ -151,6 +160,8 @@ export const createU2APayment = async (
       done({ status: 'error', success: false, message: 'Pi auth failed — please try again.' });
       return;
     }
+    clearTimeout(silent);
+    if (settled) return;   // Pi answered after the wait was over: the wallet must not open behind the message
 
     try {
       PiRuntime.createPayment(
