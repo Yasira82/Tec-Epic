@@ -34,6 +34,12 @@ const markJtiUsed = (jti: string): void => {
   usedJtis.set(jti, Date.now() + 5 * 60 * 1000);
 };
 
+/** How the browser opened this landing: as the whole tab, or inside a frame. For the log only. */
+const openedAs = (req: NextRequest): 'whole_tab' | 'frame' | 'unknown' => {
+  const dest = req.headers.get('sec-fetch-dest');
+  return dest === 'document' ? 'whole_tab' : dest === 'iframe' ? 'frame' : 'unknown';
+};
+
 export async function GET(req: NextRequest) {
   const token       = req.nextUrl.searchParams.get('token');
   const redirect    = safePath(req.nextUrl.searchParams.get('redirect'), DEFAULT_REDIRECT);
@@ -45,7 +51,7 @@ export async function GET(req: NextRequest) {
   // page — the worst case is the visit as it was before those links existed.
   // No cookie is set on this 3xx (LAW 2), and the reason is logged, never shown.
   const carryOn = (reason: string) => {
-    log.warn('auth.sso_callback_unusable', { reason });
+    log.warn('auth.sso_callback_unusable', { reason, opened: openedAs(req) });
     const res = NextResponse.redirect(new URL(redirect, req.url));
     res.headers.set('Cache-Control', 'no-store');
     return res;
@@ -88,6 +94,7 @@ export async function GET(req: NextRequest) {
   const once = await firstUse(jti, accessToken);
   if (once !== 'first') return carryOn(once);
   markJtiUsed(jti);
+  log.info('auth.sso_callback_landed', { opened: openedAs(req) });
 
   const csrf = crypto.randomUUID();
 
