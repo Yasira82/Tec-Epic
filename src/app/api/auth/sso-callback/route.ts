@@ -6,6 +6,7 @@ import { HUB_HOSTS }                 from '@/lib/pi-network';
 import { log }                       from '@/lib/observability/logger';
 import { safePath }                  from '@/lib/safe-path';
 import { firstUse }                  from '@/lib/sso-once';
+import { landingWay }                from '@/lib/sso-landing';
 
 // Hub SSO landing — C-123 compliant (Pi Browser Session & Cookie Spec):
 //   LAW 2: Set-Cookie on 3xx responses is dropped by Pi Browser → cookies are
@@ -44,11 +45,14 @@ export async function GET(req: NextRequest) {
   // tapped twice, or older than its 5 minutes, must not end on a JSON error
   // page — the worst case is the visit as it was before those links existed.
   // No cookie is set on this 3xx (LAW 2), and the reason is logged, never shown.
-  const carryOn = (reason: string) => {
-    log.warn('auth.sso_callback_unusable', { reason });
+  const goOn = () => {
     const res = NextResponse.redirect(new URL(redirect, req.url));
     res.headers.set('Cache-Control', 'no-store');
     return res;
+  };
+  const carryOn = (reason: string) => {
+    log.warn('auth.sso_callback_unusable', { reason });
+    return goOn();
   };
 
   if (!token) return carryOn('no_token');
@@ -88,6 +92,15 @@ export async function GET(req: NextRequest) {
   const once = await firstUse(jti, accessToken);
   if (once !== 'first') return carryOn(once);
   markJtiUsed(jti);
+
+  // A Hub link in Pi Browser goes straight to the app page — see lib/sso-landing.ts. Logged with no
+  // name, id or token, so a visit whose payment hangs still shows which way it came in.
+  const landing = landingWay(req, {
+    own:    payload.own === true || Boolean(payload.refreshToken),
+    userId: String(user.id ?? ''),
+  });
+  log.info('auth.sso_callback_landed', { ...landing });
+  if (landing.way === 'direct') return goOn();
 
   const csrf = crypto.randomUUID();
 
